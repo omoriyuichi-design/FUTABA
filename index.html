@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+
+  <head>
+    <meta charset="UTF-8">
+    <title>Untitled</title>
+    
+
+  </head>
+    
+  <body>
+  <!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>オセロ（AI対戦・PVP対応）</title>
+<style>
+  body {
+    text-align: center;
+    font-family: "Segoe UI", sans-serif;
+    background: #f0f0f0;
+  }
+  canvas {
+    background: #006400;
+    border: 2px solid #000;
+    margin-top: 10px;
+    cursor: pointer;
+  }
+  #controls {
+    margin-top: 10px;
+  }
+  select, button {
+    font-size: 16px;
+    padding: 5px 10px;
+    margin: 5px;
+  }
+  #score {
+    font-size: 18px;
+    font-weight: bold;
+    margin-top: 10px;
+  }
+  /* 🔥 勝敗メッセージを中央に大きく表示 */
+  #result {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    background: rgba(0,0,0,0.6);
+    color: white;
+    font-size: 48px;
+    font-weight: bold;
+    text-shadow: 2px 2px 8px #000;
+    z-index: 999;
+    animation: fadeIn 0.8s ease;
+  }
+  #result button {
+    font-size: 20px;
+    margin-top: 20px;
+    padding: 10px 20px;
+    background: #fff;
+    color: #333;
+    border: none;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  #result button:hover {
+    background: #ddd;
+  }
+  @keyframes fadeIn {
+    from { opacity: 0; transform: scale(0.8); }
+    to { opacity: 1; transform: scale(1); }
+  }
+</style>
+</head>
+<body>
+<h2>🌀 オセロ（AI対戦・プレイヤー同士対応）</h2>
+
+<div id="controls">
+  モード：
+  <select id="mode">
+    <option selected>AI対戦</option>
+    <option>プレイヤー同士</option>
+  </select>
+  難易度：
+  <select id="difficulty">
+    <option>かんたん</option>
+    <option selected>ふつう</option>
+    <option>むずかしい</option>
+  </select>
+  <button id="start">▶ 開始</button>
+</div>
+
+<canvas id="board" width="480" height="480"></canvas>
+<div id="info">モードを選んで「開始」を押してください。</div>
+<div id="score"></div>
+
+<!-- 🔥 勝敗を大きく表示 + 「もう一度プレイ」ボタン -->
+<div id="result">
+  <div id="resultText"></div>
+  <button id="restartBtn">もう一度プレイ</button>
+</div>
+
+<script>
+const canvas = document.getElementById("board");
+const ctx = canvas.getContext("2d");
+const size = 8;
+const cell = 60;
+const EMPTY = ".";
+const BLACK = "B";
+const WHITE = "W";
+let board = [];
+let turn = BLACK;
+let running = false;
+let mode = "AI対戦";
+
+const positionWeight = [
+  [100,-30,10,5,5,10,-30,100],
+  [-30,-50,-5,-5,-5,-5,-50,-30],
+  [10,-5,3,2,2,3,-5,10],
+  [5,-5,2,1,1,2,-5,5],
+  [5,-5,2,1,1,2,-5,5],
+  [10,-5,3,2,2,3,-5,10],
+  [-30,-50,-5,-5,-5,-5,-50,-30],
+  [100,-30,10,5,5,10,-30,100]
+];
+
+document.getElementById("start").onclick = startGame;
+document.getElementById("restartBtn").onclick = () => {
+  document.getElementById("result").style.display = "none";
+  startGame();
+};
+canvas.onclick = handleClick;
+
+function startGame() {
+  board = Array(size).fill(null).map(() => Array(size).fill(EMPTY));
+  board[3][3] = WHITE;
+  board[3][4] = BLACK;
+  board[4][3] = BLACK;
+  board[4][4] = WHITE;
+  turn = BLACK;
+  running = true;
+  mode = document.getElementById("mode").value;
+  document.getElementById("result").style.display = "none";
+  drawBoard();
+  updateInfo(mode === "AI対戦" ? "あなたの番です（黒）" : "黒の番です");
+}
+
+function drawBoard() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < size; i++) {
+    for (let j = 0; j < size; j++) {
+      ctx.strokeStyle = "black";
+      ctx.strokeRect(j * cell, i * cell, cell, cell);
+      if (board[i][j] === BLACK) drawPiece(j, i, "black");
+      if (board[i][j] === WHITE) drawPiece(j, i, "white");
+    }
+  }
+  const [b, w] = countScore();
+  document.getElementById("score").textContent = `黒(B): ${b}　白(W): ${w}`;
+}
+
+function drawPiece(x, y, color) {
+  ctx.beginPath();
+  ctx.arc(x * cell + cell/2, y * cell + cell/2, cell/2 - 5, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function onBoard(x, y) {
+  return x >= 0 && y >= 0 && x < size && y < size;
+}
+
+function validMoves(color) {
+  const opponent = color === BLACK ? WHITE : BLACK;
+  let moves = [];
+  for (let x = 0; x < size; x++) {
+    for (let y = 0; y < size; y++) {
+      if (board[y][x] !== EMPTY) continue;
+      let flips = [];
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          if (dx === 0 && dy === 0) continue;
+          let nx = x + dx, ny = y + dy, line = [];
+          while (onBoard(nx, ny) && board[ny][nx] === opponent) {
+            line.push([nx, ny]);
+            nx += dx; ny += dy;
+          }
+          if (onBoard(nx, ny) && board[ny][nx] === color && line.length)
+            flips = flips.concat(line);
+        }
+      }
+      if (flips.length) moves.push([x, y]);
+    }
+  }
+  return moves;
+}
+
+function makeMove(x, y, color) {
+  const opponent = color === BLACK ? WHITE : BLACK;
+  let flips = [];
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      if (dx === 0 && dy === 0) continue;
+      let nx = x + dx, ny = y + dy, line = [];
+      while (onBoard(nx, ny) && board[ny][nx] === opponent) {
+        line.push([nx, ny]);
+        nx += dx; ny += dy;
+      }
+      if (onBoard(nx, ny) && board[ny][nx] === color && line.length)
+        flips = flips.concat(line);
+    }
+  }
+  if (flips.length) {
+    board[y][x] = color;
+    flips.forEach(([fx, fy]) => board[fy][fx] = color);
+  }
+}
+
+function handleClick(e) {
+  if (!running) return;
+  const rect = canvas.getBoundingClientRect();
+  const x = Math.floor((e.clientX - rect.left) / cell);
+  const y = Math.floor((e.clientY - rect.top) / cell);
+  const moves = validMoves(turn);
+  if (!moves.some(([mx, my]) => mx === x && my === y)) {
+    updateInfo("その場所には置けません！");
+    return;
+  }
+
+  makeMove(x, y, turn);
+  drawBoard();
+
+  // --- PVPモード ---
+  if (mode === "プレイヤー同士") {
+    turn = (turn === BLACK) ? WHITE : BLACK;
+    updateInfo(`${turn === BLACK ? "黒" : "白"}の番です`);
+    checkEnd();
+    return;
+  }
+
+  // --- AIモード ---
+  if (mode === "AI対戦" && turn === BLACK) {
+    turn = WHITE;
+    drawBoard();
+    setTimeout(aiTurn, 700);
+  }
+}
+
+function aiTurn() {
+  const diff = document.getElementById("difficulty").value;
+  const moves = validMoves(WHITE);
+  if (!moves.length) {
+    turn = BLACK;
+    checkEnd();
+    return;
+  }
+  let move;
+  if (diff === "かんたん") move = moves[Math.floor(Math.random() * moves.length)];
+  else if (diff === "ふつう") move = weightedAI(moves, WHITE);
+  else move = strongAI(moves, WHITE);
+  if (move) {
+    makeMove(move[0], move[1], WHITE);
+    updateInfo(`AI（${diff}）が(${move[0]}, ${move[1]})に置きました`);
+  }
+  drawBoard();
+  turn = BLACK;
+  checkEnd();
+}
+
+function weightedAI(moves, color) {
+  let best = moves[0], bestScore = -9999;
+  for (const [x, y] of moves) {
+    const score = positionWeight[y][x];
+    if (score > bestScore) {
+      bestScore = score;
+      best = [x, y];
+    }
+  }
+  return best;
+}
+
+function strongAI(moves, color) {
+  let best = moves[0], bestScore = -Infinity;
+  for (const [x, y] of moves) {
+    const temp = JSON.parse(JSON.stringify(board));
+    makeMove(x, y, color);
+    const opp = color === BLACK ? WHITE : BLACK;
+    const oppMoves = validMoves(opp);
+    let worst = Infinity;
+    for (const [ox, oy] of oppMoves) {
+      const oppTemp = JSON.parse(JSON.stringify(board));
+      makeMove(ox, oy, opp);
+      const score = evaluateBoard(color);
+      board = JSON.parse(JSON.stringify(oppTemp));
+      if (score < worst) worst = score;
+    }
+    board = temp;
+    if (worst > bestScore) {
+      bestScore = worst;
+      best = [x, y];
+    }
+  }
+  return best;
+}
+
+function evaluateBoard(color) {
+  let score = 0;
+  for (let y = 0; y < 8; y++)
+    for (let x = 0; x < 8; x++) {
+      if (board[y][x] === color) score += positionWeight[y][x];
+      else if (board[y][x] !== EMPTY) score -= positionWeight[y][x];
+    }
+  return score;
+}
+
+function countScore() {
+  let b = 0, w = 0;
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      if (board[y][x] === BLACK) b++;
+      else if (board[y][x] === WHITE) w++;
+    }
+  return [b, w];
+}
+
+function checkEnd() {
+  if (!validMoves(BLACK).length && !validMoves(WHITE).length) {
+    const [b, w] = countScore();
+    let text = "";
+    if (b > w) text = `🎉 黒の勝ち！ 黒:${b} 白:${w}`;
+    else if (w > b) text = `⚪ 白の勝ち！ 黒:${b} 白:${w}`;
+    else text = `😐 引き分け！ 黒:${b} 白:${w}`;
+    showResult(text);
+    running = false;
+  }
+}
+
+function showResult(text) {
+  document.getElementById("resultText").textContent = text;
+  document.getElementById("result").style.display = "flex";
+}
+
+function updateInfo(text) {
+  document.getElementById("info").textContent = text;
+}
+</script>
+</body>
+</html>
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>トランプ対戦ゲーム（数字揃え版 + 裏面デザイン）</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    text-align: center;
+    margin: 20px;
+    background-color: #f0f0f0;
+  }
+  #game-board {
+    display: grid;
+    grid-template-columns: repeat(13, 50px);
+    grid-gap: 5px;
+    justify-content: center;
+    margin-bottom: 20px;
+  }
+  .card {
+    width: 50px;
+    height: 70px;
+    perspective: 1000px;
+    cursor: pointer;
+  }
+  .card-inner {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    transition: transform 0.5s;
+    transform-style: preserve-3d;
+  }
+  .card.flipped .card-inner {
+    transform: rotateY(180deg);
+  }
+  .card-front, .card-back {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    border-radius: 5px;
+    backface-visibility: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    user-select: none;
+  }
+  .card-front {
+    background-color: #f4f4f4;
+    color: #2e3d49;
+    transform: rotateY(180deg);
+  }
+  .card-back {
+    background: repeating-linear-gradient(
+      45deg,
+      #2e3d49,
+      #2e3d49 2px,
+      #3b4a59 2px,
+      #3b4a59 4px
+    );
+    color: white;
+  }
+  .matched .card-front {
+    background-color: #4caf50;
+    color: white;
+  }
+  #info {
+    font-size: 18px;
+    margin-bottom: 10px;
+  }
+  #timer {
+    font-size: 20px;
+    margin-bottom: 20px;
+  }
+</style>
+</head>
+<body>
+
+<h1>トランプ対戦ゲーム（数字揃え版）</h1>
+<div id="info"></div>
+<div id="timer"></div>
+<div id="game-board"></div>
+
+<script>
+const suits = ["♠","♣","♥","♦"];
+const numbers = ["A","2","3","4","5","6","7","8","9","10","J","Q","K"];
+let deck = [];
+let firstCard = null;
+let secondCard = null;
+let lockBoard = false;
+let playerTurn = 1;
+let scores = {1:0, 2:0};
+let timer = 20;
+let interval;
+
+// デッキ作成
+function createDeck() {
+  deck = [];
+  for(let suit of suits){
+    for(let num of numbers){
+      deck.push({symbol: suit+num, matched:false});
+    }
+  }
+}
+
+// シャッフル
+function shuffle(array) {
+  for (let i = array.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [array[i], array[j]] = [array[j], array[i]];
+  }
+  return array;
+}
+
+// ボード作成
+function createBoard() {
+  const shuffledDeck = shuffle(deck.slice());
+  const gameBoard = document.getElementById("game-board");
+  gameBoard.innerHTML = '';
+  shuffledDeck.forEach((card, index) => {
+    const cardDiv = document.createElement("div");
+    cardDiv.classList.add("card");
+    cardDiv.dataset.index = index;
+    cardDiv.dataset.symbol = card.symbol;
+
+    const cardInner = document.createElement("div");
+    cardInner.classList.add("card-inner");
+
+    const cardFront = document.createElement("div");
+    cardFront.classList.add("card-front");
+    cardFront.textContent = card.symbol;
+
+    const cardBack = document.createElement("div");
+    cardBack.classList.add("card-back");
+    cardBack.textContent = ""; // 裏面は模様のみ
+
+    cardInner.appendChild(cardFront);
+    cardInner.appendChild(cardBack);
+    cardDiv.appendChild(cardInner);
+
+    cardDiv.addEventListener("click", flipCard);
+    gameBoard.appendChild(cardDiv);
+  });
+  updateInfo();
+  startTimer();
+}
+
+// タイマー開始
+function startTimer() {
+  clearInterval(interval);
+  timer = 20;
+  document.getElementById("timer").textContent = `残り時間: ${timer}秒`;
+  interval = setInterval(() => {
+    timer--;
+    document.getElementById("timer").textContent = `残り時間: ${timer}秒`;
+    if(timer <= 0){
+      nextTurn();
+    }
+  }, 1000);
+}
+
+// カードをめくる
+function flipCard() {
+  if(lockBoard) return;
+  if(this === firstCard) return;
+  if(deck[this.dataset.index].matched) return;
+
+  this.classList.add("flipped");
+
+  if(!firstCard){
+    firstCard = this;
+  } else {
+    secondCard = this;
+    checkMatch();
+  }
+}
+
+// マッチ判定（数字が揃えばマッチ）
+function checkMatch() {
+  lockBoard = true;
+  const firstIndex = firstCard.dataset.index;
+  const secondIndex = secondCard.dataset.index;
+
+  const firstNumber = firstCard.dataset.symbol.slice(1);
+  const secondNumber = secondCard.dataset.symbol.slice(1);
+
+  if(firstNumber === secondNumber){
+    // matchedフラグ更新
+    deck[firstIndex].matched = true;
+    deck[secondIndex].matched = true;
+
+    firstCard.classList.add("matched");
+    secondCard.classList.add("matched");
+
+    scores[playerTurn]++;
+    resetTurn(true); // 同じプレイヤー続行
+
+    if(isGameOver()){
+      clearInterval(interval);
+      declareWinner();
+    }
+  } else {
+    setTimeout(() => {
+      firstCard.classList.remove("flipped");
+      secondCard.classList.remove("flipped");
+      resetTurn(false); // ターン交代
+    }, 1000);
+  }
+}
+
+// ターンリセット
+function resetTurn(stay=false){
+  firstCard = null;
+  secondCard = null;
+  lockBoard = false;
+  if(!stay) nextTurn();
+}
+
+// 次のプレイヤーに交代
+function nextTurn(){
+  playerTurn = playerTurn === 1 ? 2 : 1;
+  updateInfo();
+  startTimer();
+}
+
+// 情報更新
+function updateInfo(){
+  document.getElementById("info").textContent = `プレイヤー${playerTurn}のターン | スコア: 1=${scores[1]} 2=${scores[2]}`;
+}
+
+// ゲーム終了判定
+function isGameOver(){
+  return deck.every(card => card.matched);
+}
+
+// 勝者判定
+function declareWinner(){
+  if(scores[1] > scores[2]){
+    document.getElementById("info").textContent = `ゲーム終了！プレイヤー1の勝利！ スコア: 1=${scores[1]} 2=${scores[2]}`;
+  } else if(scores[2] > scores[1]){
+    document.getElementById("info").textContent = `ゲーム終了！プレイヤー2の勝利！ スコア: 1=${scores[1]} 2=${scores[2]}`;
+  } else {
+    document.getElementById("info").textContent = `ゲーム終了！引き分け！ スコア: 1=${scores[1]} 2=${scores[2]}`;
+  }
+}
+
+// 初期化
+createDeck();
+createBoard();
+
+</script>
+</body>
+</html>
+    
+  </body>
+  
+</html>
